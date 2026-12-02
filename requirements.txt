@@ -1,0 +1,15 @@
+# Python 3.11, Apple Silicon (uv venv --python 3.11)
+tensorflow==2.18.*
+tensorflow-metal
+opencv-python
+numpy
+pandas
+matplotlib
+seaborn
+scikit-learn
+tqdm
+jupyter
+ipykernel
+kaggle
+streamlit
+streamlit-webrtc

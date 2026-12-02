@@ -1,0 +1,14 @@
+# environment
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+.DS_Store
+
+# dataset (download from Kaggle, see PROJECT_REPORT.md §8) and regenerable caches
+data/
+features/
+smoke/
+
+# logs / third-party reference notebooks
+run.log
+refs/
