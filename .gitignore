@@ -12,3 +12,6 @@ smoke/
 # logs / third-party reference notebooks
 run.log
 refs/
+
+# smoke-test artifacts
+_smoke.ipynb

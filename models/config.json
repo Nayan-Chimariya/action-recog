@@ -1,0 +1,15 @@
+{
+ "backbone": "EfficientNetV2B0",
+ "num_frames": 16,
+ "img_size": 224,
+ "feat_dim": 1280,
+ "num_classes": 101,
+ "crop": "center_square",
+ "color": "RGB",
+ "input_range": "0-255",
+ "split": "group-wise: test g1-7, val g8-10, train g11-25",
+ "test_top1": 0.7981675392670157,
+ "test_top5": 0.9319371727748691,
+ "test_macro_f1": 0.7798736401116237,
+ "baseline_test_top1": 0.8010471204188482
+}
