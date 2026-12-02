@@ -1,6 +1,6 @@
 # Human Action Recognition on UCF101 — Project Report
 
-*Status: 3 December 2026. Part A (101 classes) and Part B v1 are complete. Part B v2 (the regularised 3D CNN) is training overnight; §6.6 is filled in when it finishes. A cell-by-cell walkthrough of the code is in `CODE_EXPLANATION.md`.*
+*Status: 3 December 2026. Everything is complete: Part A (101 classes), and Part B v1 and v2 (3D CNN from scratch vs transfer learning on 25 classes). The notebook is fully executed with all outputs rendered. A cell-by-cell walkthrough of the code is in `CODE_EXPLANATION.md`.*
 
 ---
 
@@ -291,7 +291,34 @@ The architecture is **identical** to v1 and only the training recipe changes, so
 
 ### 6.6 v2 results
 
-V2_RESULTS_PLACEHOLDER
+The run took the full 60 epochs (**191 min**, about 3.2 min per epoch). The best validation epoch was **52** (val 59.9%). Those weights were restored and evaluated.
+
+| Model (25 classes, test set of 885 clips) | Test top-1 | 6-view top-1 | Test top-5 | Macro-F1 | Train−val gap* | Epochs | Train time |
+|---|---|---|---|---|---|---|---|
+| 3D CNN v1, from scratch | 51.3% | 51.8% | 81.9% | 0.498 | 37.6 pts | 40 | 129 min |
+| **3D CNN v2, from scratch, regularised** | **56.8%** | 56.6% | **84.7%** | **0.563** | **19.6 pts** | 60 | 191 min |
+| Transfer (EfficientNetV2-B0 + Transformer) | 88.8% | n/a | 98.6% | 0.881 | 9.0 pts | 23 | 5.2 min |
+
+\* Train accuracy minus val accuracy at the selected (best-val) epoch.
+
+**Training curve (v2):**
+
+| Epoch | Train acc | Val acc | Val loss |
+|---|---|---|---|
+| 10 | 27.9% | 23.9% | 2.61 |
+| 20 | 45.2% | 36.2% | 2.51 |
+| 30 | 60.1% | 40.9% | 2.54 |
+| 40 | 72.6% | 51.9% | 2.21 |
+| 52 (best) | 79.5% | **59.9%** | 2.02 |
+| 60 | 82.2% | 56.8% | 1.99 |
+
+**Interpretation**
+- **Overfitting roughly halved.** The train−val gap fell from 37.6 to 19.6 points, and train accuracy now tops out at 82% instead of 98%. The augmentation and regularisation are doing what the papers predicted: the network can no longer memorise the 60–97 clips per class.
+- **Test accuracy rose by 5.5 points (51.3 → 56.8%), and macro-F1 rose by 0.065.** The architecture did not change, so the whole gain comes from the training recipe. That is the same order as the sum of the individual gains LTC reports for random clipping (+3.1), multi-scale crops (+1.6) and dropout (+2.0).
+- **The val/test gap shrank** from 8.6 to 3.1 points, even though best val is the same 59.9% in both runs. So v2's validation score is a more honest estimate, which is what better generalisation should look like.
+- **The 6-view test-time averaging did not help** (56.6% vs 56.8%). Training with random temporal segments already makes the model insensitive to which frames it sees, so extra temporal views add little. The LTC +2.9 came from averaging many more clips per video.
+- **The gap to transfer learning is still 32 points** (56.8% vs 88.8%). That matches the literature: from-scratch 3D CNNs on UCF101 stay far behind pretrained models (Hara: 42.4%; two-stream: 52.3%), because about 2k training clips cannot teach low-level visual features that ImageNet's 1.28M images provide for free. Closing it needs pretraining, not more regularisation.
+- **Learning was still rising at the end of the schedule:** train accuracy went 72.6% → 82.2% over the last 20 epochs and val loss was still falling. A longer schedule (90–120 epochs) would likely add a few more points, at about 3.2 min per epoch.
 
 ---
 
@@ -345,9 +372,9 @@ This section follows the notebook from top to bottom and explains what each outp
 | 22 | Transfer-25 log (§6.2) | 23 epochs, about 5 s each | Best val reached within a few epochs |
 | 23 | v1 error-analysis table and printout (§6.3) | Per-class F1 of v1 vs transfer, agreement counts, sink classes, val/test gap | See §6.4. The 3D CNN never wins, fails on small-object classes, and val (59.9%) is optimistic compared with test (51.3%). |
 | 24 | v2 augmentation figure (§6.4) | 4 random augmented versions of one clip | Different frames, crop scales and corners, and flips on every draw. This check led us to drop the 0.5 crop scale. |
-| 25 | v2 per-epoch log (§6.4) | 60 epochs | See §6.6 |
-| 26 | `curves_r2plus1d_25*.png`, `curves_transfer_25.png`, `overfitting_v1_vs_v2.png` (§6.5) | Training curves; v1 vs v2 train/val accuracy and their gap on shared axes | The gap panel shows directly whether v2's regularisation reduced overfitting |
-| 27 | Benchmark table (§6.5) | top-1, top-5, macro-F1, 6-view top-1, train−val gap, parameters, epochs, training time, latency | The headline comparison: see §6.3 and §6.6 |
+| 25 | v2 per-epoch log (§6.4) | 60 epochs, about 3.2 min each | Best val 59.9% at epoch 52; train accuracy only 80%, against 98% for v1. See §6.6. |
+| 26 | `curves_r2plus1d_25*.png`, `curves_transfer_25.png`, `overfitting_v1_vs_v2.png` (§6.5) | Training curves; v1 vs v2 train/val accuracy and their gap on shared axes | The gap panel shows that v2 halved the train−val gap (37.6 → 19.6 points) |
+| 27 | Benchmark table (§6.5) | top-1, top-5, macro-F1, 6-view top-1, train−val gap, parameters, epochs, training time, latency | Transfer 88.8% · v2 56.8% · v1 51.3% top-1. See §6.3 and §6.6. |
 | 28 | `benchmark_25_classes.png` (§6.5) | Metric bars plus three 25×25 confusion matrices | The transfer model's matrix is close to diagonal; the 3D CNN matrices show vertical stripes, which are the sink classes |
 | 29 | `sample_predictions.png` (§7) | 8 random test clips with top-3 predictions and timing | Green = correct, red = wrong. Shows the whole pipeline running on raw `.avi` files. |
 | 30 | Top-5 deep dive (§7) | First, middle and last frame plus a probability bar chart | How confident the model is and what the runner-up classes are |
