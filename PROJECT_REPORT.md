@@ -1,6 +1,6 @@
 # Human Action Recognition on UCF101 — Project Report
 
-*Status: 2 December 2026, 22:20. Part A (transfer learning, 101 classes) is complete. Part B v1 (3D CNN from scratch) is still training, and its interim validation numbers are marked as such. v2 is designed and its code is written, but it has not been run yet.*
+*Status: 3 December 2026. Part A (101 classes) and Part B v1 are complete. Part B v2 (the regularised 3D CNN) is training overnight; §6.6 is filled in when it finishes. A cell-by-cell walkthrough of the code is in `CODE_EXPLANATION.md`.*
 
 ---
 
@@ -25,7 +25,9 @@ Files:
 
 | File | Purpose |
 |---|---|
-| `action_recognition.ipynb` | The end-to-end notebook: EDA → preprocessing → training → evaluation → prediction → export |
+| `action_recognition.ipynb` | The final end-to-end notebook: EDA → preprocessing → training → evaluation → v1 error analysis → 3D CNN v2 → three-way benchmark → prediction → export |
+| `action_recognition_v1.ipynb` | Frozen first run, with every training log for Part A and 3D CNN v1 |
+| `CODE_EXPLANATION.md` | Cell-by-cell walkthrough of the notebook and the Streamlit app |
 | `ar_core.py` | Inference code shared with the app. Its preprocessing is identical to the notebook's. |
 | `app.py` | Streamlit app with four tabs: live webcam, upload, test-set samples, report |
 | `models/` | Trained models (`.keras`), `labels.json`, `config.json` |
@@ -230,42 +232,66 @@ GlobalAvgPool3D → Dropout 0.5 → Dense(25, softmax)
 | BatchNorm and residual shortcuts (1×1×1 projection when the shape changes) | Make a from-scratch network trainable without pretraining |
 | Batch 16, lr 1e-3, AdamW weight decay 1e-4, up to 40 epochs, patience 10 | A conservative baseline recipe, designated **v1** |
 
-### 6.3 v1 results (interim: training still running)
+### 6.3 v1 results (final)
 
-| Epoch | Train acc | Val acc |
-|---|---|---|
-| 11 | 70.8% | 48.3% |
-| 21 | — | 54.8% |
-| 25 | — | **57.8% (best so far)** |
-| 31 | 97.3% | 57.6% |
+Training ran the full 40 epochs. The best validation epoch was **31**, and the v1 run took 129 minutes.
 
-v1 **overfits**: training accuracy approaches 100% while validation accuracy plateaus, leaving a gap of about 40 points. The literature reports the same for 3D CNNs trained from scratch on UCF101:
-- Hara et al. (CVPR 2018) report that **3D ResNet-18 from scratch gets 42.4%** on 101 classes, and that validation loss is "clearly higher" than training loss. On Kinetics, with about 300k clips, the same network barely overfits.
-- Simonyan & Zisserman: a ConvNet trained from scratch gets **42.5%** (dropout 0.5) vs **72.7%** when ImageNet-pretrained.
+| Model (25 classes, test set of 885 clips) | Test top-1 | Test top-5 | Macro-F1 | Trainable params | Train time | Latency per clip* |
+|---|---|---|---|---|---|---|
+| **3D CNN v1, from scratch** | **51.3%** | 81.9% | 0.498 | 0.73M | 129 min | 23 ms |
+| **Transfer** (EfficientNetV2-B0 + Transformer) | **88.8%** | 98.6% | 0.881 | 1.40M (+5.9M frozen) | 5.2 min** | 68 ms |
 
-Our ~58% on 25 classes fits that picture. Final test numbers, and the comparison with the 25-class transfer model, will be filled in when the run finishes.
+\* Inference on one already-decoded 16-frame clip, on the M3 Pro GPU. Decoding is excluded because it costs the same for both models.
+\** Head training plus the pro-rated share of feature extraction.
 
-### 6.4 v2: a research-backed regularisation recipe (designed, not yet run)
+**Training curve (v1):**
 
-The architecture is **identical** to v1 and only the training recipe changes, so v1 → v2 isolates the effect of the recipe.
+| Epoch | Train acc | Val acc | Val loss |
+|---|---|---|---|
+| 9 | 63.6% | 46.5% | 2.28 |
+| 21 | 91.9% | 54.8% | 1.99 |
+| 31 (best) | 97.5% | **59.9%** | 1.92 |
+| 39 | 98.3% | 58.6% | 1.92 |
+
+v1 **overfits strongly**: train accuracy reaches 98% against ~59% on val. The literature reports the same for 3D CNNs trained from scratch on UCF101:
+- **Hara et al. (CVPR 2018):** 3D ResNet-18 from scratch reaches **42.4%** on 101 classes. Validation loss "quickly converged to high values… clearly higher than training losses". On Kinetics, with about 300k clips, the same network barely overfits.
+- **Simonyan & Zisserman:** a ConvNet trained from scratch gets **42.5%** (52.3% with dropout 0.9), against **72.7%** when ImageNet-pretrained.
+
+Pretrained features win by **37.5 points** of top-1 on the same 25 classes and split, and they train **25× faster**. The 3D CNN is about 3× faster at inference because it is small (0.73M parameters) and needs no 2D backbone.
+
+### 6.4 What v1 tells us: error analysis
+
+| Finding | Evidence |
+|---|---|
+| **1. The 3D CNN never beats transfer.** It is worse on all 25 classes. Only **2.7%** of test clips are correct for the 3D CNN and wrong for transfer, while **40.2%** are the reverse. | per-class F1 table (notebook §6.3) |
+| **2. The motion hypothesis is refuted at this data scale.** Classes defined by motion lose too: PushUps 0.19 vs 0.60 F1, BodyWeightSquats 0.13 vs 0.63, WallPushups 0.29 vs 0.90. | per-class F1 |
+| **3. It fails worst on fine-grained, small-object classes** and funnels its errors into *sink* classes. Typing scores 0.27, Hammering 0.03, ShavingBeard 0.29, PlayingSitar 0.36, PullUps 0.21. Top confusions: TableTennisShot→BodyWeightSquats (11), ShavingBeard→BlowingCandles (10), Typing→WallPushups (10). The network learned coarse "person moving" features rather than discriminative appearance, which is the data-starvation regime: **60–97 training clips per class**. | confusion pairs, sink-class ratios |
+| **4. The best epochs come at the end of the cosine schedule** (epochs 31 and 36 of 40), while val loss is still falling. The low-learning-rate phase matters, and early stopping risks cutting it off. | training log |
+| **5. Validation is a noisy model selector.** It has 389 clips (~16 per class), and val accuracy moves ±2–3 points between epochs. Picking the maximum is optimistic: val 59.9% vs test 51.3%. | training log vs test |
+| **6. Spatial test-time augmentation helps only a little:** center crop 51.3% → center + flip 52.2% → 5 crops × flip 53.0%. | offline evaluation |
+
+### 6.5 v2: research-backed revision, driven by the v1 findings
+
+The architecture is **identical** to v1 and only the training recipe changes, so the v1 → v2 difference measures the recipe alone.
 
 | Change | v1 | v2 | Evidence |
 |---|---|---|---|
-| Temporal sampling | the same 16 frames every epoch | **TSN-style:** 16 segments with a random frame drawn from each, every epoch (48 frames cached per clip) | Random clipping gives **+3.1** video accuracy (Varol et al., LTC, Tab. 1). Segment sampling comes from TSN (Wang et al., 2016). |
-| Spatial crop | random 112 crop of 128 | **Multi-scale corner crop:** scale ∈ {1, 2^-¼, 2^-½, 2^-¾, ½}, at 4 corners or the center, resized to 112 | The Hara et al. §3.3 recipe; **+1.6** in LTC; random crops cluster near the center and overfit faster (Wang et al., 2015) |
-| Dropout | 0.5 | **0.8** | 0.5 → 0.9 takes from-scratch accuracy **from 42.5 to 52.3** (two-stream, Tab. 1a); **+2.0** in LTC. The papers apply 0.9 to FC layers of 2048–4096 units; ours is 256 units, so we use 0.8. |
+| Temporal sampling | the same 16 frames every epoch | **TSN segment sampling:** 16 segments with a random frame drawn from each, every epoch (48 frames cached per clip) | Random clipping gives **+3.1** (Varol et al., LTC, Tab. 1); segment sampling comes from TSN (Wang et al., 2016). Targets finding 3: more effective variety from 60–97 clips. |
+| Spatial crop | random 112 crop of 128 | **Multi-scale corner crop:** scale ∈ {1, 0.875, 0.75, 0.66}, at 4 corners or the center, resized to 112 | TSN / Wang et al. (2015) scale set; **+1.6** in LTC; random crops cluster near the center and overfit faster. *Revised:* Hara's set goes down to a 0.5 scale, but our augmentation check showed that 0.5 corner crops often contain **no actor at all**, which amounts to mislabelled samples. |
+| Dropout | 0.5 | **0.8** | 0.5 → 0.9 gives **42.5 → 52.3** from scratch (two-stream, Tab. 1a); **+2.0** in LTC. The papers apply it to FC layers of 2048–4096 units; ours is 256 units, so 0.8. |
 | Weight decay | AdamW 1e-4 | **AdamW 0.05** | Hara uses 1e-3 and LTC uses 5e-3, both with SGD; 0.05 is VideoMAE's AdamW setting |
-| Epochs / patience | 40 / 10 | 50 / 12 | Regularised models converge more slowly |
-| Evaluation | 1 view | 1 view **and** 6 views (3 temporal phases × flip, averaged) | LTC: per-clip 57.0 → per-video 59.9 for RGB from scratch |
-
-Combined, the LTC augmentation and dropout recipe gave **+4.0**.
+| Schedule | 40 epochs, early stopping (patience 10) | **60 epochs, cosine annealed to 0, no early stopping**; the best-val checkpoint is kept | Finding 4; cosine annealing (Loshchilov & Hutter, SGDR, 2017); heavier regularisation needs a longer schedule |
+| Evaluation | 1 view | 1 view **and** 6 views (3 temporal phases × flip) | LTC: per-clip 57.0 → per-video 59.9 for RGB from scratch. Finding 6 says spatial views add little, so v2 uses temporal views. |
 
 **Deliberately excluded:**
-- **Mixup / CutMix.** The gains were shown on Kinetics, and a UCF101 study found that mixing videos *hurt*.
-- **60–100-frame clips.** LTC reports +8 points, but it would cost about 4× the compute.
-- **Self-supervised pretraining (VideoMAE).** It lifts UCF101 accuracy from 51.4% to 91.3%, but needs thousands of GPU-epochs.
+- **Mixup / CutMix.** The gains were shown on Kinetics, and a UCF101 study found video mixing *hurt*.
+- **60–100-frame clips.** +8 points in LTC, but about 4× the compute.
+- **Kinetics or ImageNet initialisation.** It would no longer be "from scratch".
+- **Self-supervised pretraining (VideoMAE).** 51.4 → 91.3 on UCF101, but it needs thousands of GPU-epochs.
 
-**Expectation:** a smaller overfitting gap and a few points of accuracy. v1 is already stronger than the literature baselines, so the absolute gain may be smaller than +4.
+### 6.6 v2 results
+
+V2_RESULTS_PLACEHOLDER
 
 ---
 
@@ -289,9 +315,48 @@ Run the app:
 cd action_recognition && source .venv/bin/activate && streamlit run app.py
 ```
 
+## 8. Guide to the notebook outputs
+
+This section follows the notebook from top to bottom and explains what each output shows and how to read it. Every figure is also saved in `reports/`.
+
+| # | Output (notebook section) | What it shows | How to read it / what we found |
+|---|---|---|---|
+| 1 | Version printout (setup) | TF 2.18.1, Keras 3.15.1, one `GPU:0` device | Confirms that the Metal GPU is used |
+| 2 | Split sizes + `df.sample` (§1) | 10,055 / 1,673 / 1,723 clips in the provided split; a sample of the master table | Every clip has a path, label and group id |
+| 3 | `Missing files: 0`, groups per class 25–25 (§1) | Data integrity | Every CSV entry exists on disk, and every class has all 25 source groups |
+| 4 | `class_distribution.png` (§1) | Clips per class | Min 100, max 265, ratio 2.65, so the imbalance is mild and macro-F1 is reported alongside accuracy |
+| 5 | Leakage counts (§1.1) | Groups shared between the provided splits | 1,269 train/val and 1,274 train/test. **This is the reason for the re-split.** |
+| 6 | New split counts + "no group overlap ✓" (§1.1) | 7,991 / 1,640 / 3,820 | The assert passed, so no scene appears in two splits |
+| 7 | `describe()` table + `video_properties.png` (§1.2) | Duration, frames, fps, resolution | Median 6.4 s and 166 frames; resolution nearly always 320×240; minimum 29 frames, which is at least 16, so no padding is needed |
+| 8 | `sample_frames.png` (§2) | 5 clips × 8 of their 16 sampled frames | Checks the crop (square, centered), the colors (RGB) and that sampling covers the whole action |
+| 9 | Extraction logs (§2) | Feature array shapes, e.g. train `(7991, 2, 16, 1280)` | 2 views for train (original + flipped); about 14 min in total |
+| 10 | `model.summary()` — Transformer (§3) | Layer table, 1,415,269 parameters | Most of the parameters are in the 1280→256 projection and the attention/FFN blocks |
+| 11 | `baseline.summary()` (§3.1) | Mean-pool + linear model, 132k parameters | Ignores frame order entirely |
+| 12 | Per-epoch logs (§3.1, §3.2) | loss / accuracy / top-5 for train and val | The baseline stops at epoch 37 (best 79.3%); the Transformer stops at epoch 44 (best 79.9% at epoch 31) |
+| 13 | `curves_baseline.png`, `curves_transformer.png` (§4) | Train vs val loss and accuracy | Train accuracy is about 99% while val is about 80%: the heads overfit, and the ceiling is set by the frozen features. Early on, train accuracy is *below* val because dropout, noise and label smoothing are active only during training. |
+| 14 | Test metrics (§5) | Baseline **80.1% / 93.7% / 0.793**; Transformer **79.8% / 93.2% / 0.780** (top-1 / top-5 / macro-F1) | Strong generalisation to unseen people and scenes. Temporal modelling adds nothing on top of ImageNet features (§5.3). |
+| 15 | `per_class_f1.png` + report tail (§5) | The 15 hardest and 15 easiest classes | Hardest: CricketShot 0.00, BasketballDunk 0.00, JumpRope 0.10. Easiest: instruments, Billiards, WritingOnBoard (≈1.0). Classes with distinctive objects are easy. |
+| 16 | `confusion_matrix.png` (§5) | 101×101 matrix, rows normalised | A strong diagonal; the off-diagonal blocks are related sports (swimming styles, throwing events, cricket) |
+| 17 | Most confused pairs table (§5) | Top 15 (true → predicted) pairs | BasketballDunk→Basketball 37, FrontCrawl→BreastStroke 25, CricketShot→CricketBowling 22. These pairs share the same scene and differ only in **motion**. |
+| 18 | 25 benchmark classes + split counts (§6) | Seeded random class list | 1,861 train / 389 val / 885 test clips |
+| 19 | Clip cache logs (§6) | memmap shapes, e.g. `(1861, 16, 128, 128, 3)` | Pixel clips stored on disk with flat RAM use |
+| 20 | `cnn3d.summary()` (§6) | R(2+1)D layer table, 726,713 parameters | The temporal stride halves time at stages 2–4: 16→8→4→2 |
+| 21 | v1 per-epoch log (§6.1) | 40 epochs, about 3.2 min each | Best val 59.9% at epoch 31; train accuracy 98% |
+| 22 | Transfer-25 log (§6.2) | 23 epochs, about 5 s each | Best val reached within a few epochs |
+| 23 | v1 error-analysis table and printout (§6.3) | Per-class F1 of v1 vs transfer, agreement counts, sink classes, val/test gap | See §6.4. The 3D CNN never wins, fails on small-object classes, and val (59.9%) is optimistic compared with test (51.3%). |
+| 24 | v2 augmentation figure (§6.4) | 4 random augmented versions of one clip | Different frames, crop scales and corners, and flips on every draw. This check led us to drop the 0.5 crop scale. |
+| 25 | v2 per-epoch log (§6.4) | 60 epochs | See §6.6 |
+| 26 | `curves_r2plus1d_25*.png`, `curves_transfer_25.png`, `overfitting_v1_vs_v2.png` (§6.5) | Training curves; v1 vs v2 train/val accuracy and their gap on shared axes | The gap panel shows directly whether v2's regularisation reduced overfitting |
+| 27 | Benchmark table (§6.5) | top-1, top-5, macro-F1, 6-view top-1, train−val gap, parameters, epochs, training time, latency | The headline comparison: see §6.3 and §6.6 |
+| 28 | `benchmark_25_classes.png` (§6.5) | Metric bars plus three 25×25 confusion matrices | The transfer model's matrix is close to diagonal; the 3D CNN matrices show vertical stripes, which are the sink classes |
+| 29 | `sample_predictions.png` (§7) | 8 random test clips with top-3 predictions and timing | Green = correct, red = wrong. Shows the whole pipeline running on raw `.avi` files. |
+| 30 | Top-5 deep dive (§7) | First, middle and last frame plus a probability bar chart | How confident the model is and what the runner-up classes are |
+| 31 | Export printout (§8) | `config.json` contents and the saved file list | The reload check passed, so the app loads exactly the model that was evaluated |
+
+
 ---
 
-## 8. Reproducing the results
+## 9. Reproducing the results
 
 ```bash
 uv venv --python 3.11 .venv && source .venv/bin/activate
@@ -305,7 +370,7 @@ Seeds are fixed with `keras.utils.set_random_seed(42)`. Cached features and fini
 
 ---
 
-## 9. Limitations and next steps
+## 10. Limitations and next steps
 
 - **Appearance bias.** UCF101 rewards scene recognition, and the frozen features carry almost no motion signal. Classes that differ only in motion (Dunk vs Basketball) fail.
 - **The 3D CNN benchmark uses only 25 classes** because of the compute budget, so its numbers are not directly comparable with the 101-class results.
@@ -319,7 +384,7 @@ Seeds are fixed with `keras.utils.set_random_seed(42)`. Cached features and fini
 
 ---
 
-## 10. References
+## 11. References
 
 - Soomro, Zamir & Shah, *UCF101: A Dataset of 101 Human Actions Classes From Videos in The Wild*, 2012.
 - Hara, Kataoka & Satoh, *Can Spatiotemporal 3D CNNs Retrace the History of 2D CNNs and ImageNet?*, CVPR 2018. https://arxiv.org/abs/1711.09577
@@ -327,6 +392,7 @@ Seeds are fixed with `keras.utils.set_random_seed(42)`. Cached features and fini
 - Varol, Laptev & Schmid, *Long-term Temporal Convolutions for Action Recognition*, TPAMI 2018. https://arxiv.org/abs/1604.04494
 - Wang et al., *Temporal Segment Networks: Towards Good Practices for Deep Action Recognition*, ECCV 2016. https://arxiv.org/abs/1608.00859
 - Wang et al., *Towards Good Practices for Very Deep Two-Stream ConvNets*, 2015. https://arxiv.org/abs/1507.02159
+- Loshchilov & Hutter, *SGDR: Stochastic Gradient Descent with Warm Restarts*, ICLR 2017. https://arxiv.org/abs/1608.03983
 - Tran et al., *A Closer Look at Spatiotemporal Convolutions for Action Recognition* (R(2+1)D), CVPR 2018. https://arxiv.org/abs/1711.11248
 - Tong et al., *VideoMAE: Masked Autoencoders are Data-Efficient Learners for Self-Supervised Video Pre-Training*, NeurIPS 2022. https://arxiv.org/abs/2203.12602
 - Yun et al., *VideoMix: Rethinking Data Augmentation for Video Classification*, 2020. https://arxiv.org/abs/2012.03457
