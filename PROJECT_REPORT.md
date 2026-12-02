@@ -320,6 +320,52 @@ The run took the full 60 epochs (**191 min**, about 3.2 min per epoch). The best
 - **The gap to transfer learning is still 32 points** (56.8% vs 88.8%). That matches the literature: from-scratch 3D CNNs on UCF101 stay far behind pretrained models (Hara: 42.4%; two-stream: 52.3%), because about 2k training clips cannot teach low-level visual features that ImageNet's 1.28M images provide for free. Closing it needs pretraining, not more regularisation.
 - **Learning was still rising at the end of the schedule:** train accuracy went 72.6% → 82.2% over the last 20 epochs and val loss was still falling. A longer schedule (90–120 epochs) would likely add a few more points, at about 3.2 min per epoch.
 
+
+### 6.7 From v1 to v2, and the road to a good validation score
+
+#### What we changed in v2 and what it did
+
+The architecture stayed the same (R(2+1)D, 727k parameters). Only the training recipe changed. All changes ran together in one run, so the table gives their **combined** effect. We did not run per-change ablations; that would take about 3 hours of GPU time each.
+
+| v1 finding | v2 change | What we measured |
+|---|---|---|
+| Train 98% vs val 60%: the network memorised the clips | Dropout 0.5 → 0.8, AdamW weight decay 1e-4 → 0.05 | Train accuracy now tops out at 82%. The **train−val gap fell 37.6 → 19.6 points.** |
+| The same 16 frames every epoch, too little variety from 60–97 clips per class | TSN segment sampling: a random frame from each of 16 segments, re-drawn every epoch | Together with the crops below, the model generalises better: **test top-1 51.3 → 56.8%** and **macro-F1 0.498 → 0.563** |
+| Random 112-of-128 crops sit near the center | Multi-scale corner crops, scale ∈ {1, .875, .75, .66} (0.5 dropped after the visual check) | Part of the same gain. The val→test drop shrank from **8.6 to 3.1 points**, so validation is now a more honest estimate. |
+| Best epochs came at the end of the cosine schedule, and early stopping risked cutting off the low-learning-rate phase | 60 epochs, cosine annealed to 0, best-val checkpoint kept | Best val came at epoch **52 of 60**, and the model was still improving at the end |
+| Spatial test-time augmentation added only +1.7 | 6-view temporal × flip averaging | **No gain** (56.6% vs 56.8%). Training on random segments already makes the model robust to which frames it sees. |
+
+#### What v1 → v2 taught us
+
+1. **Regularisation fixes the overfitting but not the ceiling.** The gap halved, yet top-1 rose only 5.5 points. The network is now **data-limited**, not memorising. This matches Hara et al.: the same network barely overfits on Kinetics (~300k clips), but has only ~1.9k clips here.
+2. **v2 is under-trained, not over-trained.** Train accuracy went 72.6 → 82.2% over the last 20 epochs and val loss was still falling at epoch 60. Heavier regularisation needs a longer schedule.
+3. **The remaining errors are visual, not temporal.** The worst classes involve small objects (Hammering, Typing, ShavingBeard). Sink classes (BodyWeightSquats, WallPushups) soak up uncertain predictions. A from-scratch network at 112 px never learns good low-level features. ImageNet features give the transfer model that for free, hence 88.8%.
+4. **More inference-time views will not help.** The model is already invariant to which frames it sees, so further gains must come from training.
+
+#### Roadmap: how to keep climbing
+
+The steps are ordered by **gain per hour of compute on our M3 Pro**. Each one attacks a limit found above. Expected gains are what the cited papers report on UCF101, so treat them as guidance, not guarantees: our 25-class subset and small network will not match them exactly. After each step, rerun the v1/v2 error analysis (§6.3 of the notebook) before choosing the next.
+
+| # | Step | Why (finding) | Evidence | Cost here | Stays "from scratch"? |
+|---|---|---|---|---|---|
+| 1 | **Longer schedule: 100–120 epochs** with the same recipe | Lesson 2: still improving at epoch 60 | Our own curve; SGDR: a longer cosine cycle converges lower | ~5.5–6.5 h | Yes |
+| 2 | **Pretrain the 3D CNN on the other 76 UCF101 classes, then fine-tune on the 25** (same group split, so no leakage) | Lesson 1: data-limited. This roughly quadruples the training clips with no external data. | Hara et al.: 3D CNN accuracy scales with dataset size. Pretraining on more video is the single biggest lever. | ~8–10 h (≈9 min/epoch, ~50 epochs) | Yes: UCF101 only, our own weights |
+| 3 | **Add a motion stream: optical flow** (Farneback in OpenCV, precomputed and cached like the clips), late-fused with the RGB network | Lesson 3: the RGB network learns appearance poorly; flow removes background and focuses on movement. It also fixes the motion-only confusions (Dunk vs Basketball). | Two-stream: a **flow network from scratch gets 81.0%** on UCF101 vs **42.5%** for RGB; fusion adds more | ~1 h for flow extraction + ~3 h training | Yes |
+| 4 | **Longer, higher-resolution clips:** 32 frames at 128–160 px (a sharper view of small objects) | Lesson 3: small-object classes fail at 112 px with 16 frames | LTC: longer temporal extent **+8 points**; higher resolution also helps | ~2–4× time per epoch; feasible only with step 2's weights or overnight | Yes |
+| 5 | **Better model selection:** cross-validate over the 3 official UCF101 splits, or enlarge val | Val (16 clips per class) still moves ±2–3 points per epoch | Standard practice: UCF101 results are reported as a mean over 3 splits | 3× training | Yes |
+| 6 | **Self-supervised pretraining** (VideoMAE-style masked autoencoding on UCF101's own clips) | Lesson 1 with no labels needed | VideoMAE: **51.4 → 91.3%** on UCF101 with no external data | Thousands of epochs; not feasible on a laptop | Yes (no external data) |
+| 7 | **Kinetics-pretrained 3D weights** (R(2+1)D / I3D), fine-tuned | Lesson 3: the low-level features problem disappears | Hara et al.: 3D ResNet-18 **42.4% from scratch → 84.4%** with Kinetics pretraining | ~1–2 h fine-tuning | **No**: this is transfer learning |
+
+**What a realistic target looks like**
+- **Steps 1 + 2:** a fair goal for the from-scratch 3D CNN is the **mid-60s**, by closing much of the remaining data gap without external data.
+- **Step 3 (flow):** the most likely way past **~70%**, since a flow stream trained from scratch reaches 81% in the literature.
+- **Above ~85%:** reaching the transfer model's 88.8% needs pretraining on far more video: step 6, or step 7, which turns it into transfer learning. That is the core lesson of the benchmark: **on a dataset this size, pretraining is what wins, not architecture or regularisation.**
+
+**What not to spend time on** (from our findings and §6.5's exclusions):
+- More dropout or weight decay. The gap is already moderate and the model is now under-fitting.
+- More test-time views. They showed no gain.
+- Mixup or CutMix on UCF101. VideoMix reports it hurts at this scale.
+
 ---
 
 ## 7. Inference and the Streamlit app
@@ -403,7 +449,7 @@ Seeds are fixed with `keras.utils.set_random_seed(42)`. Cached features and fini
 - **The 3D CNN benchmark uses only 25 classes** because of the compute budget, so its numbers are not directly comparable with the 101-class results.
 - **No hyperparameter search.** We used standard values plus evidence-based changes for v2.
 - **Live webcam domain shift.** Webcam footage (indoor, frontal, one person) differs from UCF101's sports and YouTube footage, so expect good results only for actions the dataset covers (JumpingJack, PushUps, BrushingTeeth, Typing, PlayingGuitar, …).
-- **Possible next steps:**
+- **Possible next steps** (for the 3D CNN, see the ordered, evidence-based roadmap in §6.7):
   - Fine-tune the top backbone blocks.
   - Add a motion stream (frame differences or optical flow) to fix the confusions between motion-only classes.
   - Start from Kinetics-pretrained 3D weights.
