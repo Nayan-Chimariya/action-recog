@@ -16,11 +16,15 @@ did before. The ClientHello shrinks to ~290 bytes, and Chrome, Safari and Firefo
 all support these groups. As a safeguard, the BIO is also drained completely on
 every flush, so no queued datagram is left behind.
 
+Also: aiortc's video encoders default to a low bitrate (VP8: 500 kbps, capped at 1.5 Mbps),
+which makes the returned (annotated) stream look blocky. We raise the defaults and caps.
+
 Import this module once before any WebRTC connection is created (app.py does).
 """
 from OpenSSL import SSL
 from OpenSSL._util import lib as _lib
 from aiortc import rtcdtlstransport as _dtls
+from aiortc.codecs import h264 as _h264, vpx as _vpx
 
 DTLS_GROUPS = b"X25519:P-256"
 
@@ -51,3 +55,7 @@ if not getattr(_dtls.RTCDtlsTransport, "_ar_patched", False):
     _dtls.RTCCertificate._create_ssl_context = _create_ssl_context_classic_groups
     _dtls.RTCDtlsTransport._write_ssl = _write_ssl_all
     _dtls.RTCDtlsTransport._ar_patched = True
+
+# ---- video quality: higher encoder bitrate for the annotated stream sent back to the browser
+_vpx.DEFAULT_BITRATE, _vpx.MIN_BITRATE, _vpx.MAX_BITRATE = 3_000_000, 1_000_000, 8_000_000
+_h264.DEFAULT_BITRATE, _h264.MIN_BITRATE, _h264.MAX_BITRATE = 3_000_000, 1_000_000, 8_000_000

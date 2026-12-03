@@ -169,7 +169,8 @@ with tab_live:
             key=f"live-{model_name}",
             mode=WebRtcMode.SENDRECV,
             video_processor_factory=lambda: LiveProcessor(am, window_s, every_s, smooth, MASK),
-            media_stream_constraints={"video": {"width": 640, "height": 480}, "audio": False},
+            media_stream_constraints={"video": {"width": {"ideal": 1280}, "height": {"ideal": 720},
+                                                "frameRate": {"ideal": 30}}, "audio": False},
             rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
             async_processing=True,
         )
