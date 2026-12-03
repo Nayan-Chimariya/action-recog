@@ -29,6 +29,7 @@ Files:
 | `action_recognition_v1.ipynb` | Frozen first run, with every training log for Part A and 3D CNN v1 |
 | `CODE_EXPLANATION.md` | Cell-by-cell walkthrough of the notebook and the Streamlit app |
 | `ar_core.py` | Inference code shared with the app. Its preprocessing is identical to the notebook's. |
+| `webrtc_patch.py` | Fixes a WebRTC/DTLS handshake hang between aiortc and OpenSSL ≥ 3.5, needed by the live webcam tab |
 | `app.py` | Streamlit app with four tabs: live webcam, upload, test-set samples, report |
 | `models/` | Trained models (`.keras`), `labels.json`, `config.json` |
 | `reports/` | All figures, training histories (CSV) and the classification report |
@@ -381,7 +382,13 @@ The steps are ordered by **gain per hour of compute on our M3 Pro**. Each one at
   2. **Upload video:** shows the top-5 predictions and the frames the model saw, and can compare all models on the same clip.
   3. **Test-set samples:** classifies a random held-out clip and shows the true vs the predicted label.
   4. **Model report:** metrics and figures from `reports/`.
-- **Tested:** a headless `AppTest` run loaded every tab, classified clips and switched models with no exceptions. The webcam path needs a real browser.
+- **Tested:**
+  - A headless `AppTest` run loaded every tab, classified clips and switched models with no exceptions.
+  - The v2 model scored 56.84% on all 885 test clips through the app code, identical to the notebook.
+  - The live webcam was tested end to end in Chrome 155 with a fake camera: connected, with frames classified live.
+- **Bug found and fixed: the live stream hung at "connecting" although the camera preview worked.**
+  - Cause: OpenSSL 3.5+ (bundled with recent `cryptography`) adds a large post-quantum key share to the DTLS 1.3 ClientHello. aiortc then splits the ~1650-byte record across two 1500-byte reads, and the peer drops the second half.
+  - Fix: `webrtc_patch.py` restricts DTLS to the classic X25519/P-256 groups (ClientHello ~290 bytes). See `CODE_EXPLANATION.md` §12.
 
 Run the app:
 ```bash

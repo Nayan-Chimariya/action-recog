@@ -324,6 +324,11 @@ A markdown recap of the conclusions.
   - Smoothing, default 0.5.
   - Slider changes are pushed into the running processor without restarting the stream.
 - While the stream plays, a polling loop refreshes the top-5 chart and the inference latency every 0.4 s.
+- **`import webrtc_patch`** (`webrtc_patch.py`): a fix for the live stream hanging at "connecting" while the camera preview works.
+  - Recent `cryptography` wheels bundle OpenSSL 3.5+, which speaks DTLS 1.3 and adds a ~1.2 KB post-quantum key share (X25519MLKEM768) to the handshake.
+  - The DTLS ClientHello becomes one ~1650-byte record. aiortc reads OpenSSL's output in 1500-byte chunks, so it **splits the record in two**. The second chunk doesn't start with a DTLS content-type byte, so the peer drops it, and the handshake times out.
+  - The patch makes aiortc offer only classic ECDHE groups (X25519, P-256), so the ClientHello is ~290 bytes. It also drains every queued datagram on each flush.
+  - Verified with an aiortc↔aiortc loopback and in headless Chrome 155 with a fake camera. Before the patch: `DTLS handling timeout` → `failed`. After: `connected`, with frames classified live.
 
 **Tab 2: Upload video**
 - `file_uploader` accepts mp4/avi/mov/mkv/webm/m4v. The upload is written to a temp file, because OpenCV needs a path.

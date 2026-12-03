@@ -16,6 +16,7 @@ import pandas as pd
 import streamlit as st
 from streamlit_webrtc import VideoProcessorBase, WebRtcMode, webrtc_streamer
 
+import webrtc_patch  # noqa: F401  fixes DTLS handshake hang with OpenSSL >= 3.5 (see module docstring)
 import ar_core as core
 
 st.set_page_config(page_title="Action Recognition", page_icon="🎬", layout="wide")
