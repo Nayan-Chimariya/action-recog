@@ -325,6 +325,10 @@ A markdown recap of the conclusions.
   - Slider changes are pushed into the running processor without restarting the stream.
 - While the stream plays, a polling loop refreshes the top-5 chart and the inference latency every 0.4 s.
 - **Webcam mode** (a sidebar toggle, on by default). `core.class_mask(labels, core.WEBCAM_CLASSES)` builds a boolean mask of the 38 indoor-feasible actions. `core.restrict(probs, mask)` zeroes the other classes and renormalises. The mask is applied in the live worker before smoothing, and to uploaded videos. For a 25-class model, only the overlapping classes (11) are kept; if none overlap, everything is allowed.
+- **Video quality** (also in `webrtc_patch.py`). The picture makes a round trip: browser → server → label drawn → re-encoded → browser.
+  - **Uplink:** measured with Chrome `getStats`, the browser sent only ~350–650 kbps and downscaled 720p to 960×540 (`qualityLimitationReason: bandwidth`), because its bandwidth estimate towards aiortc starts low. The patch adds `x-google-min/start/max-bitrate` (1.5/3/8 Mbps) to the video `fmtp` lines of aiortc's SDP answer, and Chrome then sends the full 1280×720 with no limitation.
+  - **Downlink:** aiortc's encoder default is raised from 0.5 Mbps (cap 1.5) to 3 Mbps (cap 8).
+  - A **Camera resolution** select box (720p / 540p / 480p) lets you trade sharpness for smoothness. It is display-only: the model always sees 224×224.
 - **`import webrtc_patch`** (`webrtc_patch.py`): a fix for the live stream hanging at "connecting" while the camera preview works.
   - Recent `cryptography` wheels bundle OpenSSL 3.5+, which speaks DTLS 1.3 and adds a ~1.2 KB post-quantum key share (X25519MLKEM768) to the handshake.
   - The DTLS ClientHello becomes one ~1650-byte record. aiortc reads OpenSSL's output in 1500-byte chunks, so it **splits the record in two**. The second chunk doesn't start with a DTLS content-type byte, so the peer drops it, and the handshake times out.

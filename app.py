@@ -157,6 +157,10 @@ with tab_live:
                                   "averaged ~7 s, so 4–7 s matches what the model saw.")
         every_s = st.slider("Predict every (s)", 0.25, 2.0, 0.5, 0.25)
         smooth = st.slider("Smoothing", 0.0, 0.9, 0.5, 0.1, help="0 = raw predictions, higher = steadier")
+        res = st.selectbox("Camera resolution", ["1280×720", "960×540", "640×480"], index=0,
+                           help="Display quality only; the model always sees 224×224. Lower it if the "
+                                "video stutters. Takes effect after STOP → START.")
+        cam_w, cam_h = map(int, res.split("×"))
         st.info("**What works:** the model mostly recognises the *object* in the scene, as UCF101 is "
                 "scene-biased. Most reliable on the test set (F1 ≥ 0.9): **PlayingGuitar**, **Typing**, "
                 "**Knitting**, **CuttingInKitchen**, **WritingOnBoard**, **Drumming**, **PlayingFlute / "
@@ -166,10 +170,10 @@ with tab_live:
                 "and use good lighting.")
     with left:
         ctx = webrtc_streamer(
-            key=f"live-{model_name}",
+            key=f"live-{model_name}-{res}",
             mode=WebRtcMode.SENDRECV,
             video_processor_factory=lambda: LiveProcessor(am, window_s, every_s, smooth, MASK),
-            media_stream_constraints={"video": {"width": {"ideal": 1280}, "height": {"ideal": 720},
+            media_stream_constraints={"video": {"width": {"ideal": cam_w}, "height": {"ideal": cam_h},
                                                 "frameRate": {"ideal": 30}}, "audio": False},
             rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
             async_processing=True,
