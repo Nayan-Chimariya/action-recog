@@ -386,6 +386,13 @@ The steps are ordered by **gain per hour of compute on our M3 Pro**. Each one at
   - A headless `AppTest` run loaded every tab, classified clips and switched models with no exceptions.
   - The v2 model scored 56.84% on all 885 test clips through the app code, identical to the notebook.
   - The live webcam was tested end to end in Chrome 155 with a fake camera: connected, with frames classified live.
+  - **Live-buffer parity:** 150 test videos were replayed frame by frame at their real fps through the exact `LiveProcessor` sampling logic (133 were long enough to fill the buffer). Accuracy was **85.0%** through the live buffer and **85.0%** through the file path, so the live pipeline itself loses nothing.
+- **Why live webcam predictions are much worse than test accuracy: domain shift, not a bug.**
+  - UCF101 is scene-biased (§5.3). The model recognises the *object or scene* (guitar, keyboard, pool, court) far better than body motion. Its best classes (F1 ≥ 0.9) are PlayingGuitar, Typing, Knitting, CuttingInKitchen, WritingOnBoard, Drumming, PlayingFlute/Violin/Piano and Mixing.
+  - Body-only exercises are weak even on test videos: JumpingJack 0.45, BodyWeightSquats 0.43, Lunges 0.43 F1.
+  - A bedroom webcam shows a frontal, close-up person against an unseen background, so probability spreads over all 101 classes, including impossible outdoor ones.
+  - **Mitigation in the app: "Webcam mode"** (on by default). It restricts answers to 38 indoor-feasible actions (`ar_core.WEBCAM_CLASSES`) and renormalises the probabilities. The tips now point to the reliable classes.
+  - **The real fix is domain adaptation:** record a few webcam clips per action and fine-tune the Transformer head on frozen features (minutes of training).
 - **Bug found and fixed: the live stream hung at "connecting" although the camera preview worked.**
   - Cause: OpenSSL 3.5+ (bundled with recent `cryptography`) adds a large post-quantum key share to the DTLS 1.3 ClientHello. aiortc then splits the ~1650-byte record across two 1500-byte reads, and the peer drops the second half.
   - Fix: `webrtc_patch.py` restricts DTLS to the classic X25519/P-256 groups (ClientHello ~290 bytes). See `CODE_EXPLANATION.md` §12.

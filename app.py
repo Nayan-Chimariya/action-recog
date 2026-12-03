@@ -79,6 +79,13 @@ with st.sidebar:
             c1, c2 = st.columns(2)
             c1.metric("Test top-1", f"{row.top1:.1%}")
             c2.metric("Test top-5", f"{row.top5:.1%}")
+    webcam_mode = st.toggle("Webcam mode: indoor actions only", value=True,
+                            help="Restricts answers to UCF101 actions you can do in front of a webcam "
+                                 "(no Surfing, Skiing…) and renormalises the probabilities. "
+                                 "Applies to the live and upload tabs.")
+    MASK = core.class_mask(am.labels, core.WEBCAM_CLASSES) if webcam_mode else np.ones(len(am.labels), bool)
+    if webcam_mode:
+        st.caption(f"{int(MASK.sum())} of {len(am.labels)} actions allowed")
     with st.expander(f"Recognised actions ({len(am.labels)})"):
         st.write(", ".join(am.labels))
     st.caption("Evaluated on a group-wise split: test actors/scenes never seen in training.")
@@ -92,8 +99,8 @@ class LiveProcessor(VideoProcessorBase):
     """Keeps a rolling buffer of `num_frames` frames spread over `window_s` seconds.
     A background thread classifies the buffer every `every_s` seconds so video never stalls."""
 
-    def __init__(self, model, window_s, every_s, smooth):
-        self.am, self.window_s, self.every_s, self.smooth = model, window_s, every_s, smooth
+    def __init__(self, model, window_s, every_s, smooth, mask):
+        self.am, self.window_s, self.every_s, self.smooth, self.mask = model, window_s, every_s, smooth, mask
         self.buf = deque(maxlen=model.num_frames)
         self.last_sample = 0.0
         self.lock = threading.Lock()
@@ -130,7 +137,7 @@ class LiveProcessor(VideoProcessorBase):
                 continue
             frames = list(self.buf)
             t0 = time.time()
-            p = self.am.predict_frames(frames)
+            p = core.restrict(self.am.predict_frames(frames), self.mask)
             with self.lock:
                 self.latency_ms = (time.time() - t0) * 1000
                 # exponential smoothing reduces flicker between consecutive windows
@@ -150,21 +157,25 @@ with tab_live:
                                   "averaged ~7 s, so 4–7 s matches what the model saw.")
         every_s = st.slider("Predict every (s)", 0.25, 2.0, 0.5, 0.25)
         smooth = st.slider("Smoothing", 0.0, 0.9, 0.5, 0.1, help="0 = raw predictions, higher = steadier")
-        st.info("Tip: UCF101 actions are sports / instruments / grooming / exercise. Try **JumpingJack**, "
-                "**PushUps**, **BodyWeightSquats**, **ApplyLipstick**, **BrushingTeeth**, **Typing**, "
-                "**WritingOnBoard**, **PlayingGuitar**, **Drumming**, **BoxingPunchingBag**…")
+        st.info("**What works:** the model mostly recognises the *object* in the scene, as UCF101 is "
+                "scene-biased. Most reliable on the test set (F1 ≥ 0.9): **PlayingGuitar**, **Typing**, "
+                "**Knitting**, **CuttingInKitchen**, **WritingOnBoard**, **Drumming**, **PlayingFlute / "
+                "Violin / Piano**, **Mixing** (stirring a bowl), **BlowDryHair**, **ApplyLipstick**.\n\n"
+                "**Hard:** body-only exercises (JumpingJack, Squats, Lunges: F1 ≈ 0.45 even on test "
+                "videos). Show your whole body, fill the frame, keep the action going for the full window, "
+                "and use good lighting.")
     with left:
         ctx = webrtc_streamer(
             key=f"live-{model_name}",
             mode=WebRtcMode.SENDRECV,
-            video_processor_factory=lambda: LiveProcessor(am, window_s, every_s, smooth),
+            video_processor_factory=lambda: LiveProcessor(am, window_s, every_s, smooth, MASK),
             media_stream_constraints={"video": {"width": 640, "height": 480}, "audio": False},
             rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
             async_processing=True,
         )
     if ctx.video_processor:  # push slider changes into the running processor
         ctx.video_processor.window_s, ctx.video_processor.every_s = window_s, every_s
-        ctx.video_processor.smooth = smooth
+        ctx.video_processor.smooth, ctx.video_processor.mask = smooth, MASK
     with right:
         st.subheader("Live top-5")
         chart_slot, stat_slot = st.empty(), st.empty()
@@ -196,6 +207,7 @@ with tab_upload:
             with st.spinner("Classifying…"):
                 t0 = time.time()
                 probs, frames = am.predict_video(path)
+                probs = core.restrict(probs, MASK)
                 dt = time.time() - t0
             top = am.topk(probs)
             st.metric("Prediction", top[0][0], f"{top[0][1]:.1%} confidence", delta_color="off")

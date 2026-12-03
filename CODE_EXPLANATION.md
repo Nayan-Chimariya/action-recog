@@ -324,6 +324,7 @@ A markdown recap of the conclusions.
   - Smoothing, default 0.5.
   - Slider changes are pushed into the running processor without restarting the stream.
 - While the stream plays, a polling loop refreshes the top-5 chart and the inference latency every 0.4 s.
+- **Webcam mode** (a sidebar toggle, on by default). `core.class_mask(labels, core.WEBCAM_CLASSES)` builds a boolean mask of the 38 indoor-feasible actions. `core.restrict(probs, mask)` zeroes the other classes and renormalises. The mask is applied in the live worker before smoothing, and to uploaded videos. For a 25-class model, only the overlapping classes (11) are kept; if none overlap, everything is allowed.
 - **`import webrtc_patch`** (`webrtc_patch.py`): a fix for the live stream hanging at "connecting" while the camera preview works.
   - Recent `cryptography` wheels bundle OpenSSL 3.5+, which speaks DTLS 1.3 and adds a ~1.2 KB post-quantum key share (X25519MLKEM768) to the handshake.
   - The DTLS ClientHello becomes one ~1650-byte record. aiortc reads OpenSSL's output in 1500-byte chunks, so it **splits the record in two**. The second chunk doesn't start with a DTLS content-type byte, so the peer drops it, and the handshake times out.

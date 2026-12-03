@@ -154,6 +154,33 @@ def labels_25():
     return sorted(random.Random(SEED).sample(labels_101(), N_BENCH))
 
 
+# UCF101 actions that can realistically be performed in front of a laptop webcam indoors.
+# Restricting to these removes impossible answers (Surfing, Skiing, ...) and renormalises
+# probability mass over plausible ones. Best on test set (F1 >= 0.9): PlayingGuitar, Typing,
+# Knitting, CuttingInKitchen, WritingOnBoard, Drumming, PlayingFlute/Violin/Piano, Mixing.
+WEBCAM_CLASSES = [
+    "ApplyEyeMakeup", "ApplyLipstick", "BlowDryHair", "BlowingCandles", "BodyWeightSquats",
+    "BoxingPunchingBag", "BrushingTeeth", "CuttingInKitchen", "Drumming", "Hammering",
+    "HandstandPushups", "Haircut", "HeadMassage", "HulaHoop", "JugglingBalls", "JumpRope",
+    "JumpingJack", "Knitting", "Lunges", "Mixing", "MoppingFloor", "Nunchucks", "PlayingCello",
+    "PlayingDaf", "PlayingFlute", "PlayingGuitar", "PlayingPiano", "PlayingSitar", "PlayingTabla",
+    "PlayingViolin", "PullUps", "PushUps", "ShavingBeard", "TaiChi", "Typing", "WallPushups",
+    "WritingOnBoard", "YoYo",
+]
+
+
+def class_mask(labels, allowed):
+    """Boolean mask over `labels`; all-True if no label is allowed (e.g. a 25-class model)."""
+    m = np.array([l in allowed for l in labels])
+    return m if m.any() else np.ones(len(labels), bool)
+
+
+def restrict(probs, mask):
+    p = np.where(mask, probs, 0.0)
+    s = p.sum()
+    return p / s if s > 0 else probs
+
+
 _BACKBONE = None
 
 
