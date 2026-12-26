@@ -13,3 +13,9 @@ ipykernel
 kaggle
 streamlit
 streamlit-webrtc
+
+# PyTorch notebook (AR_ft_pt.ipynb)
+torch
+torchvision
+torchinfo
+av

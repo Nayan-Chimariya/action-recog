@@ -16,3 +16,6 @@ refs/
 # smoke-test artifacts
 _smoke.ipynb
 run_v2.log
+
+# PyTorch checkpoint (125 MB, over GitHub's 100 MB limit); made by AR_ft_pt.ipynb
+models/*.pt
